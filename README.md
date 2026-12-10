@@ -1,84 +1,309 @@
-# YOLOv11-Powered Real-Time Driver Monitoring and Traffic Sign Detection System 🚦🚗
+# YOLO11 Driver Monitoring & Traffic Sign Detection
 
-## Overview
-This project presents a real-time AI-powered traffic safety system built using YOLOv11. It performs driver behavior monitoring and traffic sign detection, aiming to reduce accidents and improve road safety. The system also includes Text-to-Speech (TTS) feedback, enabling real-time voice alerts to enhance driver responsiveness.
+Two YOLO11 models watch the driver and the road, and a voice warns the driver about drowsiness, phone use, smoking, a missing seatbelt, stop signs, red lights and speed limits.
 
-## 🔍 Key Features
-🧠 YOLOv11-Based Detection
-Leveraged YOLOv11 for accurate object detection.
+![Python](https://img.shields.io/badge/Python-3.11-blue)
+![YOLO11](https://img.shields.io/badge/Ultralytics-YOLO11-purple)
+![OpenCV](https://img.shields.io/badge/OpenCV-5-green)
+![License](https://img.shields.io/badge/License-AGPL--3.0-lightgrey)
 
-Achieved excellent performance across both the Traffic Sign and Driver Monitoring datasets.
+## The problem
 
-## 📦 Datasets
-### Traffic Sign Dataset
+Many road accidents start with a few seconds of inattention: eyes closing from fatigue, a glance at a phone, or a sign that goes unnoticed. This project watches both sides of that problem from live video and speaks a short warning the moment it matters:
 
-*~4,977 images*
+- **Driver Monitoring System (DMS)**: an in-cabin camera detects open and closed eyes, phone use, smoking and the seatbelt.
+- **Traffic Sign Detection (TSD)**: a road-facing camera detects stop signs, red and green lights, and twelve speed limits.
 
-Includes Stop signs, Speed Limits, Red Lights, and more.
+## Demo
 
-### Driver Monitoring Dataset
+| Driver monitoring | Traffic sign detection |
+|---|---|
+| [![Driver monitoring demo video](https://img.youtube.com/vi/JKUsf6RV1CU/hqdefault.jpg)](https://www.youtube.com/watch?v=JKUsf6RV1CU) | [![Traffic sign detection demo video](https://img.youtube.com/vi/eQ1tMq20L7M/hqdefault.jpg)](https://www.youtube.com/watch?v=eQ1tMq20L7M) |
 
-*~9,884 images*
+Click a thumbnail to watch the live webcam test on YouTube.
 
-Includes behaviors like drowsiness, phone usage, and more.
+The traffic-sign model on a street video ([CC0, Wikimedia Commons](https://commons.wikimedia.org/wiki/File:FFM_-_M%C3%BCnchener_Stra%C3%9Fe,_Gr%C3%BCnschaltung_Auto-_und_Stra%C3%9Fenbahnampel.webm)): the car light is read as red, then green. It also boxes the tram signal beside it, a signal type it was never trained on.
 
-## 🎯 Performance
+<img src="my-verification/tsd-demo.webp" alt="Traffic light detected as red, then green" width="360">
 
-Trained on over 14,000 images in total.
+## How it works
 
-Achieved high precision, recall, and mAP scores for both models.
+```mermaid
+flowchart LR
+    CAM1["In-cabin camera"] --> DMS["DMS model<br/>YOLO11l, 5 classes"]
+    CAM2["Road camera or video"] --> TSD["TSD model<br/>YOLO11m, 15 classes"]
+    DMS --> EV["Events in this frame"]
+    TSD --> EV
+    EV --> DER["Derived events<br/>e.g. No Seatbelt"]
+    DER --> AM["AlertManager<br/>min duration + cooldown"]
+    AM --> SPK["Speaker thread<br/>pyttsx3 voice"]
+    EV --> VIEW["Annotated video<br/>window or saved MP4"]
+```
 
-Real-time testing on webcam using Jupyter Notebook.
+Each camera has its own specialised model, because the two views share no objects: road signs never appear in the cabin and eyes never appear on the road. The models run frame by frame; their detections go through simple timing rules before anything is spoken:
 
-## 💬 Text-to-Speech (TTS)
-Integrated pyttsx3 for live voice alerts.
+| Event | Spoken when | Message | Repeats at most every |
+|---|---|---|---|
+| Closed Eye | eyes closed for 1 s (a blink is ~0.1-0.4 s) | "Wake up! Keep your eyes on the road." | 5 s |
+| Phone | seen for 1 s | "Put your phone down." | 10 s |
+| Cigarette | seen for 1 s | "Please put out the cigarette." | 15 s |
+| No Seatbelt | face visible but no seatbelt for 5 s | "Please fasten your seatbelt." | 30 s |
+| Stop / Red Light | seen for 0.3 s | "Stop sign ahead." / "Red light ahead." | 10 s |
+| Speed Limit *N* | seen for 0.3 s | "Speed limit *N*." | 20 s |
 
-The system vocally warns about detected objects like:
+Speech runs on a background thread, so the video never pauses while a warning is spoken.
 
-"Red light detected."
+### Training and evaluation
 
-"Attention: Stop sign ahead."
+```mermaid
+flowchart LR
+    DATA["Labelled images<br/>YOLO format"] --> TRAIN["src/train.py<br/>fine-tune COCO-pretrained YOLO11"]
+    TRAIN --> W["best.pt"]
+    W --> EVAL["src/evaluate.py<br/>held-out test split"]
+    EVAL --> RES["results/<br/>metrics JSON + per-class CSV"]
+    W --> DET["src/detect.py<br/>live alerts"]
+```
 
-"Speed limit 100 ahead."
+## Features
 
-## ⚙️ Real-Time Implementation
-Real-time webcam detection via Jupyter Notebook (see webcam_test.py).
+- One command for each mode: driver camera, road camera, or both side by side (`--task dms | tsd | both`)
+- Works on a webcam, a video file or a single image, with optional MP4/JPG output (`--save`)
+- Time-based alert rules that ignore blinks and flickering detections
+- Non-blocking voice alerts (pyttsx3), with `--mute` for silent runs
+- Reproducible training (`src/train.py`) and evaluation on the held-out test split (`src/evaluate.py`)
+- Dataset inspection script for class balance and duplicate images (`scripts/inspect_dataset.py`)
+- Unit tests for the alert timing rules
 
-Optimized for smooth detection with OpenCV and Ultralytics YOLO.
+## Tech stack
 
-## 🔋 Training on Google Colab (Free TPU)
-Trained using Google Colab TPU (for free) — no Pro subscription required.
+| Area | Tools |
+|---|---|
+| Detection | Ultralytics YOLO11 (YOLO11l, YOLO11m), PyTorch |
+| Video and drawing | OpenCV |
+| Voice alerts | pyttsx3 (Windows SAPI5, macOS, eSpeak on Linux) |
+| Training | Google Colab, Tesla T4 GPU |
+| Data | Roboflow (YOLO export), NumPy, PyYAML |
+| Quality | `unittest`, logging, type hints |
 
-Full training pipeline included in the notebook.
+## Results
 
-## 🎥 Demo Videos
-Here are the results of our real-time testing:
+Scored on the **held-out test split**, which was not used for training or for choosing the checkpoint (`src/evaluate.py`, files in `results/`).
 
-- [Traffic Signs Detection Demo](https://www.youtube.com/watch?v=eQ1tMq20L7M)
-- [Driver Behaviors Monitoring Demo](https://www.youtube.com/watch?v=JKUsf6RV1CU)
+| Model | Test images | Precision | Recall | mAP50 | mAP50-95 |
+|---|---|---|---|---|---|
+| DMS (YOLO11l) | 1,538 | 0.914 | 0.852 | **0.909** | 0.676 |
+| TSD (YOLO11m) | 637 | 0.935 | 0.931 | **0.961** | 0.822 |
 
-Click the links or open them directly from your browser to watch the full demos.
+For comparison, validation mAP50 at the end of training was 0.920 (DMS) and 0.974 (TSD).
 
+**Driver Monitoring, per class (test split)**
 
-## 🚀 Getting Started
-### 🧬 Clone the Repository
-git clone https://github.com/your-username/YOLOv11-Driver-Monitoring-TSD.git
+| Class | Precision | Recall | mAP50 | mAP50-95 |
+|---|---|---|---|---|
+| Open Eye | 0.925 | 0.940 | 0.967 | 0.771 |
+| Closed Eye | 0.869 | 0.745 | 0.847 | 0.681 |
+| Cigarette | 0.913 | 0.742 | 0.826 | 0.460 |
+| Phone | 0.941 | 0.954 | 0.971 | 0.774 |
+| Seatbelt | 0.924 | 0.878 | 0.936 | 0.694 |
 
-cd YOLOv11-Driver-Monitoring-TSD
+<details>
+<summary><b>Traffic Sign Detection, per class (test split)</b></summary>
 
-### 📦 Install Dependencies
-Install required libraries (ideally inside a virtual environment):
+| Class | Precision | Recall | mAP50 | mAP50-95 |
+|---|---|---|---|---|
+| Green Light | 0.947 | 0.813 | 0.902 | 0.554 |
+| Red Light | 0.889 | 0.681 | 0.838 | 0.508 |
+| Speed Limit 10 (3 test objects) | 0.558 | 1.000 | 0.995 | 0.763 |
+| Speed Limit 20 | 0.974 | 0.978 | 0.975 | 0.896 |
+| Speed Limit 30 | 0.982 | 0.924 | 0.987 | 0.904 |
+| Speed Limit 40 | 0.993 | 0.981 | 0.990 | 0.887 |
+| Speed Limit 50 | 0.896 | 0.920 | 0.957 | 0.861 |
+| Speed Limit 60 | 1.000 | 0.939 | 0.955 | 0.861 |
+| Speed Limit 70 | 0.956 | 0.943 | 0.982 | 0.867 |
+| Speed Limit 80 | 0.966 | 1.000 | 0.995 | 0.901 |
+| Speed Limit 90 | 1.000 | 0.925 | 0.993 | 0.846 |
+| Speed Limit 100 | 0.967 | 1.000 | 0.987 | 0.878 |
+| Speed Limit 110 | 0.963 | 0.905 | 0.905 | 0.812 |
+| Speed Limit 120 | 0.951 | 0.977 | 0.966 | 0.884 |
+| Stop | 0.990 | 0.980 | 0.994 | 0.906 |
 
-pip install ultralytics opencv-python pyttsx3
+</details>
 
-### 🧪 Run Real-Time Detection (Webcam + TTS)
-python webcam_test.py
+**Speed** (inference time per image at 640 px)
 
-## 💡 Future Work
-Improve real-time TTS precision for more dynamic updates.
+| Hardware | DMS (YOLO11l) | TSD (YOLO11m) |
+|---|---|---|
+| Tesla T4 GPU (validation during training) | 9.6 ms | 10.6 ms |
+| Laptop CPU, Intel Core i5-10210U (test split) | 593 ms | 662 ms |
+| Same CPU, live webcam, end to end | 1.7 FPS | 2.0 FPS |
+| Laptop GPU, NVIDIA GTX 1650 4 GB (test split, batch 8) | 47.9 ms | 45.6 ms |
+| Same GPU, full app pipeline on video, end to end | 10.4 FPS | 8.6 FPS |
 
-Extend the model to support additional driver behaviors (e.g., smoking, seatbelt usage).
+The models run in real time on a GPU. On a laptop CPU they run at about 2 frames per second, which is enough for the alert rules above but not for smooth video; even an entry-level 4 GB laptop GPU brings the full pipeline to 8 to 10 frames per second. The GTX 1650 rows were measured in an independent re-run (see below); the DMS figure comes from a 300-frame clip made from test images, the TSD figure from a 866-frame road video.
 
-Optimize detection performance on embedded devices like Raspberry Pi.
+**Independent re-run.** The project was set up again from scratch on a second machine (fresh environment with the pinned `requirements.txt`, freshly downloaded weights) and scored on the same test split: TSD reproduced exactly (mAP50 0.961, mAP50-95 0.822) and DMS matched to within 0.001 (mAP50 0.909, mAP50-95 0.676). Setup, raw JSON/CSV results, figures and exact commands are in [`my-verification/VERIFICATION.md`](my-verification/VERIFICATION.md).
 
+| Confusion matrix, DMS (test) | Confusion matrix, TSD (test) |
+|---|---|
+| ![DMS confusion matrix](assets/dms_confusion_matrix.png) | ![TSD confusion matrix](assets/tsd_confusion_matrix.png) |
 
+<details>
+<summary><b>Training curves</b></summary>
+
+| | DMS | TSD |
+|---|---|---|
+| Validation metrics | ![DMS validation metrics per epoch](assets/dms_val_metrics_curve.png) | ![TSD validation metrics per epoch](assets/tsd_val_metrics_curve.png) |
+| Losses | ![DMS training and validation losses](assets/dms_loss_curves.png) | ![TSD training and validation losses](assets/tsd_loss_curves.png) |
+
+The step in the training loss near epoch 90 is where Mosaic augmentation is switched off for the last 10 epochs.
+
+</details>
+
+## Dataset
+
+| | DMS | TSD |
+|---|---|---|
+| Images | 9,916 | 4,917 |
+| Train / validation / test | 5,979 / 2,399 / 1,538 | 3,479 / 801 / 637 |
+| Classes | Open Eye, Closed Eye, Cigarette, Phone, Seatbelt | Green Light, Red Light, Stop, Speed Limit 10-120 |
+| Sources | Public datasets, exported with Roboflow | Public datasets including GTSRB, exported with Roboflow |
+
+Objects per class in the DMS training split:
+
+| Open Eye | Cigarette | Seatbelt | Phone | Closed Eye |
+|---|---|---|---|---|
+| 7,355 | 2,479 | 2,212 | 1,724 | 770 |
+
+In the TSD training split, classes range from 559 objects (Red Light) to 16 (Speed Limit 10); most speed limits have 150-330. The full table for both datasets is in `results/dataset_class_counts.csv`.
+
+Labels use the YOLO format: one line per object, `class_id x_center y_center width height`, scaled to 0-1. The datasets are not included in this repository; see `data/README.md` for the expected layout.
+
+### Training setup
+
+| Setting | DMS | TSD |
+|---|---|---|
+| Model | YOLO11l (25.3M parameters) | YOLO11m (20.0M parameters) |
+| Starting weights | COCO-pretrained | COCO-pretrained |
+| Epochs / image size | 100 / 640 | 100 / 640 |
+| Optimizer | AdamW (Ultralytics `auto`) | AdamW (Ultralytics `auto`) |
+| Augmentation | Mosaic, HSV colour jitter, translation, scaling, horizontal flip | same |
+| Hardware | Tesla T4 (Google Colab) | Tesla T4 (Google Colab) |
+
+## Project structure
+
+```
+yolo11-driver-monitoring-traffic-signs/
+├── src/
+│   ├── detect.py        # real-time detection with voice alerts (webcam, video, image)
+│   ├── alerts.py        # alert timing rules and background text-to-speech
+│   ├── config.py        # classes, alert rules, paths and training settings per task
+│   ├── train.py         # fine-tune YOLO11 on a dataset
+│   └── evaluate.py      # score a model on the test split, write results/
+├── scripts/
+│   └── inspect_dataset.py   # class balance and duplicate checks
+├── configs/             # dataset configs: dms.yaml, tsd.yaml
+├── tests/               # unit tests for the alert rules
+├── notebooks/           # original training and webcam notebooks
+├── my-verification/     # independent re-run: results, figures, log
+├── results/             # metrics from training and evaluation
+├── assets/              # confusion matrices and training curves
+├── models/              # trained weights (download from Releases)
+├── data/                # datasets (not in git; see data/README.md)
+├── requirements.txt
+└── LICENSE
+```
+
+## Setup
+
+Requires Python 3.11 (3.12 also works) and a webcam for live mode.
+
+```bash
+git clone https://github.com/OdaiAyyad/YOLOv11-Powered-Real-Time-Driver-Monitoring-and-Traffic-Sign-Detection-System.git
+cd YOLOv11-Powered-Real-Time-Driver-Monitoring-and-Traffic-Sign-Detection-System
+python -m venv .venv
+```
+
+Activate the environment, then install the dependencies:
+
+```bash
+# Windows (PowerShell)
+.venv\Scripts\Activate.ps1
+# macOS / Linux
+source .venv/bin/activate
+
+pip install -r requirements.txt
+```
+
+Download `dms_yolo11l.pt` and `tsd_yolo11m.pt` from the [Releases page of the team repository](https://github.com/anaskasasbeh/yolo11-driver-monitoring-traffic-signs/releases) into `models/`. On Linux, voice alerts also need eSpeak (`sudo apt install espeak-ng`).
+
+## Usage
+
+```bash
+# Driver monitoring on the default webcam
+python src/detect.py --task dms
+
+# Traffic signs on a video, saving the annotated output to runs/detect/
+python src/detect.py --task tsd --source road.mp4 --save
+
+# Both models side by side: driver webcam and road video
+python src/detect.py --task both --dms-source 0 --tsd-source road.mp4
+```
+
+Press `q` or `Esc` in the video window to quit. Useful options: `--conf` (minimum confidence, default 0.4), `--mute`, `--no-show`, `--device cpu`.
+
+**Evaluate** a model on the test split (needs the dataset in `data/`):
+
+```bash
+python src/evaluate.py --task dms
+```
+
+**Train** from the COCO-pretrained weights (a GPU is strongly recommended):
+
+```bash
+python src/train.py --task dms
+```
+
+**Run the tests:**
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+**Docker** (not yet tested; CPU image for the tests, evaluation and offline video or image detection; the webcam and voice stay on the host):
+
+```bash
+docker build -t yolo11-driver-signs .
+docker run --rm yolo11-driver-signs                       # runs the unit tests
+docker run --rm -v "$PWD/models:/app/models" -v "$PWD/data:/app/data" yolo11-driver-signs \
+    python src/evaluate.py --task tsd --device cpu         # evaluate on the mounted test split
+```
+
+## Limitations
+
+- **CPU speed:** about 2 frames per second on a laptop CPU. Smooth real-time video needs a GPU or an optimised model export.
+- **Closed eyes:** the hardest driver class (test recall 0.745). It has about 10 times fewer training examples than open eyes, and eye state is harder to read through glasses.
+- **Traffic signs:** trained on European-style signs. Detection works best when the sign is clear and reasonably large in the frame. Similar speed limits can be confused (for example 20 and 30, or 100 and 110), and traffic lights are the weakest sign classes.
+- **Seatbelt:** "No Seatbelt" is inferred from the belt not being visible, so it can fire when the belt is outside the camera's view.
+- **Both mode:** the two models run one after the other, so each camera gets about half the frame rate.
+- **Voice:** alerts are in English and use the operating system's text-to-speech voices.
+
+## Future work
+
+- Faster CPU inference: OpenVINO or ONNX export, a smaller input size, or a smaller model (YOLO11s/n)
+- Drowsiness from eye closure over time (PERCLOS) instead of a fixed one-second rule, and more closed-eye images with glasses
+- Train the sign model on dashcam footage with small, distant and Jordanian road signs
+- Arabic voice alerts
+- Deployment on an edge device such as NVIDIA Jetson
+
+## Team
+
+Built as a two-person team project in the Unihance AI Engineering program, where it ranked in the top 7 of 125 trainees.
+
+- **Anas Kasasbeh**: driver-monitoring model, real-time alert application, evaluation
+- **Odai Ayyad**: traffic-sign model, independent re-run and verification on a second machine (GTX 1650)
+
+Team repository: [anaskasasbeh/yolo11-driver-monitoring-traffic-signs](https://github.com/anaskasasbeh/yolo11-driver-monitoring-traffic-signs)
+
+## License
+
+[AGPL-3.0](LICENSE), the same license as Ultralytics YOLO.
