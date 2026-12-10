@@ -7,6 +7,8 @@ Two YOLO11 models watch the driver and the road, and a voice warns the driver ab
 ![OpenCV](https://img.shields.io/badge/OpenCV-5-green)
 ![License](https://img.shields.io/badge/License-AGPL--3.0-lightgrey)
 
+An earlier version of the traffic-sign detector used YOLOv8; this project replaces it.
+
 ## The problem
 
 Many road accidents start with a few seconds of inattention: eyes closing from fatigue, a glance at a phone, or a sign that goes unnoticed. This project watches both sides of that problem from live video and speaks a short warning the moment it matters:
